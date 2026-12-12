@@ -1,147 +1,136 @@
 const root = document.documentElement;
-const storedTheme = window.localStorage.getItem("theme");
-const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-
-if (storedTheme === "dark" || (!storedTheme && prefersDark)) {
-  root.dataset.theme = "dark";
+const mode = document.querySelector("#mode");
+let dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+try {
+  const saved = localStorage.getItem("theme");
+  if (saved) dark = saved === "dark";
+} catch {
+  // Browser storage may be disabled.
 }
 
-document.querySelector("[data-theme-toggle]")?.addEventListener("click", () => {
-  const nextTheme = root.dataset.theme === "dark" ? "light" : "dark";
-  if (nextTheme === "dark") {
-    root.dataset.theme = "dark";
-  } else {
-    delete root.dataset.theme;
+function applyTheme() {
+  root.classList.toggle("dark", dark);
+  mode.setAttribute("aria-pressed", String(dark));
+}
+applyTheme();
+mode.addEventListener("click", () => {
+  dark = !dark;
+  applyTheme();
+  try {
+    localStorage.setItem("theme", dark ? "dark" : "light");
+  } catch {
+    // The preference still applies for this visit.
   }
-  window.localStorage.setItem("theme", nextTheme);
 });
-
 document.querySelector("[data-year]").textContent = new Date().getFullYear();
 
-const navLinks = Array.from(document.querySelectorAll(".nav-links a"));
-const sectionById = new Map(
-  navLinks
-    .map((link) => [link.hash.slice(1), link])
-    .filter(([id]) => id)
+const papers = [...document.querySelectorAll("#publications .entry")];
+const selected = new Set(
+  [...document.querySelectorAll(".study")].map((study) => "paper-" + study.dataset.key),
 );
-const observedSections = Array.from(sectionById.keys())
-  .map((id) => document.getElementById(id))
-  .filter(Boolean);
-const hero = document.querySelector(".hero");
-const siteHeader = document.querySelector(".site-header");
-const canObserveSections = "IntersectionObserver" in window && observedSections.length > 0;
+const filters = document.querySelector(".filters");
+const buttons = filters.querySelectorAll("[data-filter]");
+const more = document.querySelector("#more");
+const previewSize = 6;
+let currentFilter = "other";
+let expanded = false;
 
-if (canObserveSections) {
-  const setActiveNav = (id) => {
-    navLinks.forEach((link) => {
-      link.classList.toggle("is-active", Boolean(id) && link.hash === `#${id}`);
-    });
-  };
+const otherCount = papers.filter((paper) => !selected.has(paper.id)).length;
+filters.querySelector('[data-filter="other"]').textContent = `Other papers (${otherCount})`;
+filters.querySelector('[data-filter="all"]').textContent = `All (${papers.length})`;
+document.querySelector("#research .heading a").textContent = `All ${papers.length} papers ↓`;
+filters.hidden = false;
 
-  const isInHero = () => {
-    if (!hero) {
-      return false;
-    }
-    const headerOffset = siteHeader?.offsetHeight ?? 0;
-    return hero.getBoundingClientRect().bottom > headerOffset;
-  };
-
-  const updateTopState = () => {
-    if (isInHero()) {
-      setActiveNav(null);
-    }
-  };
-
-  try {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (isInHero()) {
-          setActiveNav(null);
-          return;
-        }
-
-        const visibleEntry = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
-
-        if (visibleEntry) {
-          setActiveNav(visibleEntry.target.id);
-        }
-      },
-      {
-        rootMargin: "-18% 0px -65% 0px",
-        threshold: [0.1, 0.25, 0.5],
-      }
-    );
-
-    observedSections.forEach((section) => observer.observe(section));
-    window.addEventListener("scroll", updateTopState, { passive: true });
-    updateTopState();
-  } catch {
-    navLinks.forEach((link) => link.classList.remove("is-active"));
+function showPapers(filter, showAll = true) {
+  currentFilter = filter;
+  expanded = showAll;
+  let count = 0;
+  for (const paper of papers) {
+    const matches =
+      filter === "other"
+        ? !selected.has(paper.id)
+        : filter === "all" || paper.dataset.cat.split(" ").includes(filter);
+    if (matches) count++;
+    paper.hidden = !matches || (!expanded && count > previewSize);
   }
-} else {
-  // No-op fallback: anchor navigation still works; active section state is disabled.
+  for (const button of buttons) {
+    button.setAttribute("aria-pressed", String(button.dataset.filter === filter));
+  }
+  more.hidden = count <= previewSize;
+  more.textContent = expanded ? "Show fewer papers ↑" : `Show all ${count} papers ↓`;
 }
 
-const filterButtons = Array.from(document.querySelectorAll("[data-filter]"));
-const publicationItems = Array.from(document.querySelectorAll("#publications [data-category]"));
-const publicationGroups = Array.from(document.querySelectorAll("#publications [data-publication-group]"));
-
-if (filterButtons.length > 0 && publicationItems.length > 0) {
-  const setPublicationFilter = (filter) => {
-    filterButtons.forEach((button) => {
-      const isActive = button.dataset.filter === filter;
-      button.classList.toggle("is-active", isActive);
-      button.setAttribute("aria-pressed", String(isActive));
-    });
-
-    publicationItems.forEach((item) => {
-      const categories = item.dataset.category?.split(/\s+/) ?? [];
-      const shouldShow = filter === "all" || categories.includes(filter);
-      item.classList.toggle("is-hidden", !shouldShow);
-    });
-
-    publicationGroups.forEach((group) => {
-      const visibleItems = group.querySelectorAll("[data-category]:not(.is-hidden)");
-      group.classList.toggle("is-hidden", visibleItems.length === 0);
-    });
-  };
-
-  filterButtons.forEach((button) => {
-    button.addEventListener("click", () => {
-      setPublicationFilter(button.dataset.filter || "all");
-    });
+for (const button of buttons) {
+  button.addEventListener("click", () => {
+    showPapers(button.dataset.filter, button.dataset.filter !== "other");
   });
-
-  // Open model details and reset paper filters before navigating to hidden work.
-  const revealLinkedWork = (hash) => {
-    const target = document.getElementById(hash.slice(1));
-    let revealed = false;
-    if (target?.matches("[data-category].is-hidden")) {
-      setPublicationFilter("all");
-      revealed = true;
-    }
-    let details = target?.closest("details");
-    while (details) {
-      if (!details.open) {
-        details.open = true;
-        revealed = true;
-      }
-      details = details.parentElement?.closest("details");
-    }
-    return revealed ? target : null;
-  };
-
-  document.addEventListener("click", (event) => {
-    const link = event.target.closest('a[href^="#"]');
-    if (link) revealLinkedWork(link.hash);
-  });
-
-  window.addEventListener("hashchange", () => {
-    revealLinkedWork(window.location.hash)?.scrollIntoView();
-  });
-
-  const initialTarget = revealLinkedWork(window.location.hash);
-  if (initialTarget) requestAnimationFrame(() => initialTarget.scrollIntoView());
 }
+more.addEventListener("click", () => {
+  showPapers(currentFilter, !expanded);
+  if (!expanded) document.querySelector("#publications").scrollIntoView();
+});
+
+// Deep links must also work when a paper is excluded by the active filter.
+function reveal(hash) {
+  const target = document.getElementById(hash.slice(1));
+  if (hash === "#publications") showPapers("all");
+  if (target?.matches("details.entry")) {
+    if (target.hidden) showPapers("all");
+    target.open = true;
+  }
+}
+showPapers("other", false);
+function followHash() {
+  reveal(location.hash);
+  const target = document.getElementById(location.hash.slice(1));
+  if (target?.matches("details.entry")) target.scrollIntoView();
+}
+document.addEventListener("click", (event) => {
+  const link = event.target.closest('a[href^="#"]');
+  if (
+    link &&
+    !event.defaultPrevented &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    !event.altKey
+  ) {
+    reveal(link.hash);
+  }
+});
+window.addEventListener("hashchange", followHash);
+followHash();
+
+const nav = [...document.querySelectorAll("nav a")];
+const header = document.querySelector("header");
+function highlight() {
+  const atEnd = window.scrollY + window.innerHeight >= root.scrollHeight - 2;
+  const top = header.offsetHeight + 34;
+  const active = atEnd
+    ? nav.at(-1)
+    : nav.filter((link) => document.querySelector(link.hash).getBoundingClientRect().top <= top).pop();
+  for (const link of nav) {
+    if (link === active) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+  }
+}
+window.addEventListener("scroll", highlight, { passive: true });
+window.addEventListener("resize", highlight);
+highlight();
+
+const trace = document.querySelector(".trace");
+const steps = [
+  "One agent writes a patch. The other writes tests. Was it worth splitting the work?",
+  "A failing test prompts the coder to revise the patch. Would the coder have found the bug without it?",
+  "The revised patch passes. How much credit goes to the initial code, the test and the fix?",
+];
+const choices = trace.querySelector(".choices");
+choices.hidden = false;
+const controls = choices.querySelectorAll("button");
+controls.forEach((button, index) => {
+  button.addEventListener("click", () => {
+    controls.forEach((control) => control.setAttribute("aria-pressed", String(control === button)));
+    trace.dataset.step = index;
+    trace.querySelector("figcaption").textContent = steps[index];
+  });
+});
